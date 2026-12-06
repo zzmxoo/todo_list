@@ -13,6 +13,7 @@
     calendar: false,
     always_on_top: true,
     city: "北京",
+    city_custom: false,
     weather_api: "",
     autostart: false,
     hide_taskbar: false,
@@ -749,7 +750,12 @@
     setInterval(() => { if (!weatherBusy) refreshWeather(); }, 30 * 60 * 1000);
     setInterval(savePosition, 10000);
 
-    setTimeout(() => refreshWeather(), 350);
+    // 启动时的天气来源：有用户自定义城市就直接用它拉天气；没有则自动定位一次。
+    if (state.settings.city_custom) {
+      setTimeout(() => refreshWeather(), 350);
+    } else {
+      setTimeout(() => locate({ quiet: true }), 350);
+    }
     holidayCheckToday();
     loadAppVersion();
     loadAiSetup();
@@ -791,6 +797,7 @@
     state.settings.hide_taskbar = !!state.settings.hide_taskbar;
     state.settings.minimal = !!state.settings.minimal;
     state.settings.calendar = !!state.settings.calendar;
+    state.settings.city_custom = !!state.settings.city_custom;
     if (!state.settings.holidays || typeof state.settings.holidays !== "object") {
       state.settings.holidays = {};
     }
@@ -1797,6 +1804,11 @@
       normalizeState();
       return out;
     };
+    window.__TEST_GET_CITY_CUSTOM = () => !!state.settings.city_custom;
+    window.__TEST_SET_CITY_CUSTOM = (v) => {
+      state.settings.city_custom = !!v;
+    };
+    window.__TEST_LOCATE_QUIET = () => locate({ quiet: true });
   }
 
   function buildRow(todo) {
@@ -3062,6 +3074,7 @@
     const value = els.cityInput.value.trim();
     if (!value || value === state.settings.city) return;
     state.settings.city = value;
+    state.settings.city_custom = true; // 用户手动输入的城市，启动时不再自动定位覆盖
     state.settings.latitude = null;
     state.settings.longitude = null;
     state.weather = null;
@@ -3077,13 +3090,18 @@
    * 定位。优先用 IP 定位：一次请求同时拿到城市名和经纬度，
    * 不需要「先 GPS 授权、再反查城市名」两跳，也不依赖长期不可靠的逆地理编码。
    * 拿到 IP 结果后，若浏览器支持定位且在授权中，再尝试用 GPS 提升精度。
+   *
+   * `quiet` 用于启动时自动定位：只走 IP 定位、不弹 GPS 授权、失败时退回已保存
+   * 的城市/坐标拉天气，也不在设置面板里放「定位失败」的提示（面板此时是关的）。
    */
-  function locate() {
+  function locate(opts = {}) {
+    const quiet = !!opts.quiet;
     const token = ++locateToken;
     const applyCity = (name) => {
       // 用户已经开始手动输入时，迟到的 IP 结果不能覆盖。
       if (token !== locateToken) return;
       state.settings.city = name;
+      state.settings.city_custom = false; // 定位得到的城市不是「用户自定义城市」
       els.cityInput.value = name;
       if (state.weather) state.weather.city = name;
       save();
@@ -3092,9 +3110,11 @@
       setLocateHint("");
     };
 
-    setWcStatus("正在定位…");
-    setLocateHint("");
-    els.cityInput.value = "定位中…";
+    if (!quiet) {
+      setWcStatus("正在定位…");
+      setLocateHint("");
+      els.cityInput.value = "定位中…";
+    }
 
     (async () => {
       // 1) 依次尝试多个 IP 定位服务，任一成功即可
@@ -3111,15 +3131,20 @@
             applyCity(name);
             setWcStatus("");
             refreshWeather();
-            // 2) GPS 仅用于提升坐标精度，失败不影响已有结果
-            refineWithGps(token);
+            // 2) GPS 仅用于提升坐标精度，失败不影响已有结果；启动自动定位不弹授权。
+            if (!quiet) refineWithGps(token);
             return;
           }
         } catch (err) {
           console.warn(`ip locate failed (${source.name})`, err);
         }
       }
-      // 3) 所有 IP 服务都失败 → 退回 GPS
+      // 3) 所有 IP 服务都失败
+      if (quiet) {
+        // 启动自动定位失败：退回用已保存的城市/坐标拉天气，保持离线可用与重试。
+        refreshWeather();
+        return;
+      }
       useGps(token);
     })();
   }
@@ -3170,6 +3195,7 @@
         const lon = pos.coords.longitude;
         state.settings.latitude = lat;
         state.settings.longitude = lon;
+        state.settings.city_custom = false; // 定位得到的城市不是「用户自定义城市」
         save();
         if (state.settings.weather_open) renderWeatherCard();
         refreshWeather();

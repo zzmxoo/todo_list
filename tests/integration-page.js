@@ -1874,6 +1874,68 @@
     }
   });
 
+  await t('[REG-116] 启动时无自定义城市自动定位一次，有自定义城市则不覆盖', async () => {
+    // 需求：重启/打开时自动获取一次定位用于显示天气；但用户手动填过的城市要保留。
+    ok(typeof window.__TEST_GET_CITY_CUSTOM === 'function', 'city_custom getter');
+    ok(typeof window.__TEST_SET_CITY_CUSTOM === 'function', 'city_custom setter');
+    ok(typeof window.__TEST_LOCATE_QUIET === 'function', 'quiet locate hook');
+
+    const realInvoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+    let ipCalls = 0;
+    let gpsCalls = 0;
+    const savedGeo = navigator.geolocation;
+    const input = $('#cityInput');
+    try {
+      // 用带记录的 getCurrentPosition 顶替 GPS：quiet 定位绝不能触发系统授权。
+      try {
+        Object.defineProperty(navigator, 'geolocation', {
+          value: { getCurrentPosition: () => { gpsCalls += 1; } },
+          configurable: true,
+        });
+      } catch (e) {
+        return 'skip: geolocation not overridable';
+      }
+      // 拦截 IP 定位服务，返回确定结果；天气等其它请求照常。
+      window.__TEST_INVOKE = function (cmd, args) {
+        if (cmd === 'fetch_json' && /bigdatacloud|ipwho/.test((args && args.url) || '')) {
+          ipCalls += 1;
+          return Promise.resolve({
+            city: '杭州市',
+            principalSubdivision: '浙江省',
+            latitude: 30.28,
+            longitude: 120.22,
+          });
+        }
+        return realInvoke(cmd, args);
+      };
+
+      // 1) 无自定义城市 → 启动自动定位写入定位城市，且不标记为「自定义」，不弹 GPS
+      window.__TEST_SET_CITY_CUSTOM(false);
+      window.__TEST_LOCATE_QUIET();
+      const located = await waitFor(() => input.value === '杭州市', 8000, 200);
+      ok(located >= 0, 'quiet locate applied IP city: ' + input.value);
+      ok(ipCalls >= 1, 'ip locate request fired');
+      ok(window.__TEST_GET_CITY_CUSTOM() === false, 'located city not custom');
+      ok(gpsCalls === 0, 'quiet locate must not trigger GPS');
+
+      // 2) 手动输入城市 → 标记为自定义，启动逻辑据此不再自动定位覆盖
+      input.value = '北京';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await sleep(300);
+      ok(window.__TEST_GET_CITY_CUSTOM() === true, 'manual city marked custom');
+      return 'auto-locate once, custom city respected';
+    } finally {
+      window.__TEST_INVOKE = null;
+      try {
+        Object.defineProperty(navigator, 'geolocation', { value: savedGeo, configurable: true });
+      } catch (err) {
+        /* ignore */
+      }
+      window.__TEST_SET_CITY_CUSTOM(false);
+      await sleep(300);
+    }
+  });
+
   const passed = results.filter((r) => r.ok && !r.skipped).length;
   const skipped = results.filter((r) => r.skipped).length;
   const failed = results.filter((r) => !r.ok).length;

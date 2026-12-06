@@ -120,6 +120,7 @@ Windows 待办事项小组件（Tiny·待办事项）。无边框、深色玻璃
 - 展开/收起窗口为即时扩缩，**不要加窗口尺寸动画**（历史尝试导致明显卡顿）。
 - 网络失败时显示占位，不影响待办。
 - 自定义链接（含 key/token）只保存在本机 `data.json`。
+- 启动 / 打开时若 `settings.city_custom` 为 false（未手动填城市），自动定位一次（IP 定位，不弹 GPS 授权）再拉天气；手动填城市时 `city_custom` 置 true，启动直接沿用保存的城市。
 
 ### 3.6 窗口吸附与边缘隐藏
 
@@ -251,7 +252,7 @@ powershell -ExecutionPolicy Bypass -File tests\regression.ps1
 - 脚本自测：6 条（备份守卫：残留备份 / 跨脚本备份 / 空 / 损坏数据一律不覆盖）
 - JS 单元：50 条（core / calendar / todo / domain / weather，含待办归一、加载校验、节气边界）
 - 数据：名言 1313 条、无重复、字段完整
-- UI 集成：50 条，覆盖待办、设置、字体颜色、透明度、天气、日历、节假日、导出、边缘隐藏、托盘、吸附、AI 插入、损坏数据保护、编辑态保护、只读解除、双击与撤销
+- UI 集成：51 条，覆盖待办、设置、字体颜色、透明度、天气、日历、节假日、导出、边缘隐藏、托盘、吸附、AI 插入、损坏数据保护、编辑态保护、只读解除、双击与撤销、启动自动定位
 - 当前结果：**160 passed / 0 failed / 0 skipped**（fix/code-review 分支）
 - 测试会自动备份/恢复 `%LOCALAPPDATA%\desktoptodo\data.json`，结束后重启常驻程序；发现残留备份会中止，避免覆盖用户数据。REG-46 通过 `DESKTOP_TODO_DATA_DIR` 使用临时目录，不碰真实数据。
 - UI 测试通过 WebView2 CDP（端口 9222）在真实应用里执行；集成脚本超过 32KB，统一用临时文件传给 CDP。
