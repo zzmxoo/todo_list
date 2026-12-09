@@ -241,6 +241,17 @@
     ok(threw, 'non-array todos must throw');
   });
 
+  test('isTextEntryElement 识别输入/编辑状态', () => {
+    // 边缘弹出后，正在输入或编辑时不能自动收起（REG-117）。
+    ok(core.isTextEntryElement({ tagName: 'INPUT' }), 'input');
+    ok(core.isTextEntryElement({ tagName: 'textarea' }), 'textarea');
+    ok(core.isTextEntryElement({ tagName: 'SELECT' }), 'select');
+    ok(core.isTextEntryElement({ tagName: 'DIV', isContentEditable: true }), 'contenteditable');
+    eq(core.isTextEntryElement({ tagName: 'BUTTON' }), false);
+    eq(core.isTextEntryElement(null), false);
+    eq(core.isTextEntryElement(undefined), false);
+  });
+
   const passed = results.filter((r) => r.ok).length;
   return JSON.stringify({ passed: passed, failed: results.length - passed, results: results });
 })()

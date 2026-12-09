@@ -9,6 +9,8 @@
     bg_color: "#342a72",
     font_family: "default",
     font_color: "#eaf1ff",
+    // 普通/日历模式的字号倍率；极简模式固定为 1（不随设置放大）。
+    font_scale: 1,
     minimal: false,
     calendar: false,
     always_on_top: true,
@@ -209,6 +211,24 @@
   const CAL_TODO_W = 300;
   const CAL_W = 393;
   const CAL_H = 392;
+
+  // 普通/日历模式的字号倍率；极简模式固定 1，保持紧凑。
+  // CSS 通过 --fs 同步缩放字号与关键尺寸，窗口再按测量结果自动放大。
+  function uiScale() {
+    const minimal = !!state.settings.minimal && !state.settings.calendar;
+    if (minimal) return 1;
+    const scale = Number(state.settings.font_scale);
+    return Number.isFinite(scale) ? clamp(scale, 0.85, 1.25) : 1;
+  }
+
+  function scaled(px) {
+    return Math.round(px * uiScale() * 100) / 100;
+  }
+
+  // 日历模式的「格子」尺寸不跟随字号：只放大文字，月历保持原有密度。
+  function layoutScaled(px) {
+    return state.settings.calendar ? px : scaled(px);
+  }
 
   const tauri = window.__TAURI__ || {};
   const realInvoke = tauri.core?.invoke || (async () => null);
@@ -486,6 +506,7 @@
     els.colorRow = document.getElementById("colorRow");
     els.bgColor = document.getElementById("bgColor");
     els.fontSelect = document.getElementById("fontSelect");
+    els.fontScale = document.getElementById("fontScale");
     els.fontColorRow = document.getElementById("fontColorRow");
     els.fontColor = document.getElementById("fontColor");
     els.pickBg = document.getElementById("pickBg");
@@ -787,6 +808,10 @@
     state.settings.font_family = FONT_STACKS[state.settings.font_family]
       ? state.settings.font_family
       : "default";
+    const scale = Number(state.settings.font_scale);
+    state.settings.font_scale = Number.isFinite(scale)
+      ? clamp(Math.round(scale * 100) / 100, 0.85, 1.25)
+      : 1;
     state.settings.font_color = normalizeHex(
       state.settings.font_color,
       DEFAULT_SETTINGS.font_color
@@ -1385,6 +1410,10 @@
   function trayHideTick() {
     trayHideTimer = null;
     if (!edgeHide || !edgeHide.revealed) return;
+    if (edgeEditingActive()) {
+      trayHideTimer = setTimeout(trayHideTick, 1000);
+      return;
+    }
     if (els.app && els.app.matches(":hover")) {
       trayHideTimer = setTimeout(trayHideTick, 1000);
       return;
@@ -1418,6 +1447,66 @@
     } catch (err) {
       /* ignore */
     }
+  }
+
+  // 正在输入 / 编辑待办或其它表单时，边缘弹出后不能被自动收起。
+  // 只认「可见且仍在文档里」的输入元素：设置面板关闭后残留在隐藏区域的
+  // 焦点不能挡住自动收起。
+  function edgeEditingActive() {
+    const core = window.TodoCore;
+    const el = document.activeElement;
+    if (!core || !core.isTextEntryElement(el)) return false;
+    if (!el.isConnected) return false;
+    if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) {
+      return false;
+    }
+    return true;
+  }
+
+  // 真实光标是否仍在窗口矩形内。窗口刚滑出时浏览器可能补发一次
+  // mouseleave（鼠标其实还在界面上），不能只信 hover 状态。
+  async function cursorInsideAppWindow() {
+    const fallback = !!(els.app && els.app.matches(":hover"));
+    if (!win || !tauri.window?.cursorPosition) return fallback;
+    try {
+      const cursor = await tauri.window.cursorPosition();
+      const pos = await win.outerPosition();
+      const size = await win.outerSize();
+      return (
+        cursor.x >= pos.x &&
+        cursor.x <= pos.x + size.width &&
+        cursor.y >= pos.y &&
+        cursor.y <= pos.y + size.height
+      );
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  async function edgeShouldStayOpen() {
+    if (edgeEditingActive()) return true;
+    return cursorInsideAppWindow();
+  }
+
+  // 光标移出后开始计时；到点时如果光标又回来、或者用户正在输入，
+  // 就继续等待，直到真正离开且不在编辑状态才收起到边缘。
+  function armEdgeLeave() {
+    clearTimeout(edgeLeaveTimer);
+    edgeLeaveTimer = setTimeout(edgeLeaveCheck, EDGE_LEAVE_MS);
+  }
+
+  async function edgeLeaveCheck() {
+    edgeLeaveTimer = null;
+    if (!edgeHide || !edgeHide.revealed) return;
+    if (edgeShowing) {
+      edgeLeaveTimer = setTimeout(edgeLeaveCheck, 250);
+      return;
+    }
+    if (await edgeShouldStayOpen()) {
+      edgeLeaveTimer = setTimeout(edgeLeaveCheck, 400);
+      return;
+    }
+    concealEdgeHide();
   }
 
   /** 待办行左侧原点/五角星在窗口内的物理偏移，用于判断它是否已移出屏幕。 */
@@ -1621,6 +1710,8 @@
   async function layoutNow() {
     const calendarOn = !!state.settings.calendar;
     const minimalOn = !calendarOn && !!state.settings.minimal;
+    // 字号倍率先落到 CSS 变量上，再测量；极简模式 uiScale() 恒为 1。
+    document.documentElement.style.setProperty("--fs", String(uiScale()));
     // 告警条是正常流里的 flex 子项，窗口高度必须把它算进去，
     // 否则错误态的底部「添加待办」会被 #app 的 overflow:hidden 裁掉。
     const bannerH =
@@ -1639,8 +1730,8 @@
       renderCalendar();
       await nextFrame();
       const avail = screenBounds();
-      const width = Math.min(MARGIN * 2 + CAL_TODO_W + CAL_W, avail.right - avail.left);
-      const height = Math.min(MARGIN * 2 + CAL_H + bannerH, avail.bottom - avail.top);
+      const width = Math.min(MARGIN * 2 + layoutScaled(CAL_TODO_W) + layoutScaled(CAL_W), avail.right - avail.left);
+      const height = Math.min(MARGIN * 2 + layoutScaled(CAL_H) + bannerH, avail.bottom - avail.top);
       await setWindowSize(width, height);
       await clampWindowPosition();
       return;
@@ -1672,7 +1763,7 @@
       topH = Math.max(topH, wcH, 300);
     }
 
-    const width = MARGIN * 2 + todoW + (state.settings.weather_open ? GAP + WEATHER_W : 0);
+    const width = MARGIN * 2 + todoW + (state.settings.weather_open ? GAP + scaled(WEATHER_W) : 0);
     const height = MARGIN * 2 + topH + bannerH;
     await setWindowSize(width, height);
     await clampWindowPosition();
@@ -1712,6 +1803,54 @@
     });
   }
 
+  function syncFontScaleUi() {
+    if (!els.fontScale) return;
+    const scale = Number(state.settings.font_scale) || 1;
+    els.fontScale.querySelectorAll("button[data-scale]").forEach((btn) => {
+      btn.classList.toggle("active", Math.abs(Number(btn.dataset.scale) - scale) < 0.001);
+    });
+  }
+
+  // 字号预览：设置面板打开时也立即生效，并按新字号把窗口调整到
+  // 「内容 + 设置面板」都放得下，避免面板压住变大的卡片。
+  async function previewFontScale() {
+    // 卡片宽度有 180ms 过渡；预览测量期间关掉，否则会按中间宽度算窗口。
+    els.app.classList.add("measuring");
+    try {
+      document.documentElement.style.setProperty("--fs", String(uiScale()));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (!settingsOpen) {
+        await scheduleLayout();
+        return;
+      }
+      const avail = screenBounds();
+      const rect = await getWindowRect();
+      let baseW;
+      let baseH = rect.h;
+      if (state.settings.calendar) {
+        baseW = MARGIN * 2 + layoutScaled(CAL_TODO_W) + layoutScaled(CAL_W);
+        baseH = MARGIN * 2 + layoutScaled(CAL_H);
+      } else {
+        const cardW = els.todoCard ? els.todoCard.getBoundingClientRect().width : 0;
+        baseW =
+          MARGIN * 2 +
+          cardW +
+          (state.settings.weather_open ? GAP + scaled(WEATHER_W) : 0);
+      }
+      const needW = Math.min(
+        baseW + SETTINGS_W + GAP + MARGIN,
+        avail.right - avail.left - 8
+      );
+      const needH = Math.min(Math.max(baseH, SETTINGS_H), avail.bottom - avail.top);
+      if (Math.abs(needW - rect.w) > 1 || Math.abs(needH - rect.h) > 1) {
+        await setWindowSize(needW, needH);
+        await clampWindowPosition();
+      }
+    } finally {
+      els.app.classList.remove("measuring");
+    }
+  }
+
   function syncSettingsUi() {
     const s = state.settings;
     const transparency = Math.round(transparencyFromOpacity(s.opacity) * 100);
@@ -1731,6 +1870,7 @@
       btn.classList.toggle("active", String(btn.dataset.color).toLowerCase() === color);
     });
     els.fontSelect.value = FONT_STACKS[s.font_family] ? s.font_family : "default";
+    syncFontScaleUi();
     const fontColor = normalizeHex(s.font_color, DEFAULT_SETTINGS.font_color);
     if (document.activeElement !== els.fontColor) els.fontColor.value = fontColor;
     els.fontColorRow.querySelectorAll(".swatch").forEach((btn) => {
@@ -1809,6 +1949,7 @@
       state.settings.city_custom = !!v;
     };
     window.__TEST_LOCATE_QUIET = () => locate({ quiet: true });
+    window.__TEST_EDGE_EDITING = () => edgeEditingActive();
   }
 
   function buildRow(todo) {
@@ -2518,7 +2659,7 @@
 
     if (show) {
       const avail = screenBounds();
-      const need = WEATHER_W + GAP;
+      const need = scaled(WEATHER_W) + GAP;
       const rightSpace = avail.right - (before.x + before.w);
       const leftSpace = before.x - avail.left;
       weatherLeft = rightSpace < need && leftSpace >= need;
@@ -2536,10 +2677,10 @@
     await scheduleLayout();
 
     if (show && weatherLeft) {
-      await setWindowPos(before.x - (WEATHER_W + GAP), before.y);
+      await setWindowPos(before.x - (scaled(WEATHER_W) + GAP), before.y);
       await clampWindowPosition();
     } else if (!show && weatherLeft) {
-      await setWindowPos(before.x + (WEATHER_W + GAP), before.y);
+      await setWindowPos(before.x + (scaled(WEATHER_W) + GAP), before.y);
       await clampWindowPosition();
     }
     save();
@@ -2920,6 +3061,8 @@
     if (laneOffset) weekScroll.set(weekKey, laneOffset);
     else weekScroll.delete(weekKey);
 
+    const barTop = 18;
+    const laneH = 11;
     for (const seg of bands.placed) {
       if (seg.lane < laneOffset || seg.lane >= laneOffset + MAX_BARS) continue;
 
@@ -2931,7 +3074,7 @@
         (seg.ev.todo.done ? " done" : "");
       bar.style.setProperty("--col", String(seg.col));
       bar.style.setProperty("--span", String(seg.span));
-      bar.style.top = `${18 + (seg.lane - laneOffset) * 11}px`;
+      bar.style.top = `${barTop + (seg.lane - laneOffset) * laneH}px`;
       bar.textContent = seg.ev.todo.text;
 
       const duration = todoDuration(seg.ev.todo, seg.ev.end);
@@ -2951,8 +3094,8 @@
       badge.textContent = text;
       overlay.appendChild(badge);
     };
-    const top = 18;
-    const bottom = 18 + (MAX_BARS - 1) * 11;
+    const top = barTop;
+    const bottom = barTop + (MAX_BARS - 1) * laneH;
     for (const badge of badgePlacements(bands.above, bands.below)) {
       addBadge(badge.col, badge.kind === "above" ? top : bottom, `+${badge.count}`, badge.kind);
     }
@@ -2975,7 +3118,7 @@
 
     if (state.settings.calendar) {
       // 日历模式已是整页布局：设置浮在右侧，只在窗口过窄时补足到不遮挡待办
-      const needW = SETTINGS_W + MARGIN * 2 + CAL_TODO_W + GAP;
+      const needW = SETTINGS_W + MARGIN * 2 + layoutScaled(CAL_TODO_W) + GAP;
       if (rect.w < needW) {
         const avail0 = screenBounds();
         const targetW = Math.min(needW, avail0.right - avail0.left - 8);
@@ -3697,6 +3840,19 @@
       applyAppearance();
       save();
     });
+    if (els.fontScale) {
+      els.fontScale.addEventListener("click", (event) => {
+        const btn = event.target.closest("button[data-scale]");
+        if (!btn) return;
+        const value = Number(btn.dataset.scale);
+        if (!Number.isFinite(value) || state.settings.font_scale === value) return;
+        state.settings.font_scale = value;
+        syncFontScaleUi();
+        save();
+        // 立即预览：设置面板打开时也同步调整卡片与窗口。
+        previewFontScale();
+      });
+    }
 
     els.fontColorRow.addEventListener("click", (event) => {
       const btn = event.target.closest(".swatch");
@@ -3941,11 +4097,22 @@
       edgeLeaveTimer = null;
     });
     els.app.addEventListener("mouseleave", () => {
-      if (!edgeHide || !edgeHide.revealed || edgeShowing) return;
+      if (!edgeHide || !edgeHide.revealed) return;
+      armEdgeLeave();
+    });
+    // 正在输入/编辑时先不收；点回界面其它位置后重新开始计时。
+    // 只有进入输入类元素才清计时，点普通按钮后移开鼠标仍要能自动收起。
+    document.addEventListener("focusin", () => {
+      if (!edgeHide || !edgeHide.revealed) return;
+      if (!edgeEditingActive()) return;
       clearTimeout(edgeLeaveTimer);
-      edgeLeaveTimer = setTimeout(() => {
-        if (edgeHide && edgeHide.revealed) concealEdgeHide();
-      }, EDGE_LEAVE_MS);
+      edgeLeaveTimer = null;
+    });
+    document.addEventListener("focusout", () => {
+      setTimeout(() => {
+        if (!edgeHide || !edgeHide.revealed) return;
+        if (!edgeEditingActive()) armEdgeLeave();
+      }, 0);
     });
 
     // 隐藏状态下左键单击 / 双击窄边：不再等待，立即弹出

@@ -143,6 +143,15 @@
     return `todo-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   }
 
+  // 光标在主界面但正在输入 / 编辑时，边缘弹出后不能被自动收起。
+  // 传入 DOM 元素或任何带 tagName / isContentEditable 的对象。
+  function isTextEntryElement(element) {
+    if (!element || typeof element !== "object") return false;
+    const tag = String(element.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    return !!element.isContentEditable;
+  }
+
   // 启动时统一待办形状。必须保留 source / provider：AI 来源标签依赖它们，
   // 每次启动都重建对象，漏字段会在下一次保存时永久写丢。
   function normalizeTodos(input) {
@@ -196,5 +205,6 @@
     normalizeTodos,
     validateLoadedState,
     newTodoId,
+    isTextEntryElement,
   };
 });

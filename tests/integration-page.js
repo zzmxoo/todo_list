@@ -175,6 +175,14 @@
   if ($('#minimalSwitch') && $('#minimalSwitch').classList.contains('on')) {
     await ensureMinimal(false);
   }
+  // 字号统一回标准，避免上一次运行/手工调试留下的大字号影响尺寸断言。
+  await openSettingsTab(1);
+  if (!$('#fontScale button[data-scale="1"]').classList.contains('active')) {
+    click($('#fontScale button[data-scale="1"]'));
+    await sleep(300);
+  }
+  await closeSettings();
+  await sleep(350);
   click($('#calToday'));
   await sleep(200);
 
@@ -1516,6 +1524,8 @@
       await sleep(450);
       const stable = await w.outerPosition();
       ok(Math.abs(stable.x - shown.x) <= 3, 'no bounce back: ' + stable.x);
+      // 光标真的移出窗口后再收起；仍停在界面上时应保持展开（REG-117）。
+      window.__cur = { x: 1200, y: 600 };
       $('#app').dispatchEvent(new MouseEvent('mouseleave'));
       await sleep(1450);
       const again = await w.outerPosition();
@@ -1530,6 +1540,62 @@
       await sleep(500);
     }
     return out;
+  });
+
+  await t('[REG-117] 边缘弹出后光标仍在界面或正在编辑时不能自动收起', async () => {
+    // 弹出时窗口移动可能让浏览器补发一次 mouseleave；旧实现只信 hover，
+    // 700ms 后就把还在操作的界面缩回边缘。光标真正离开且不在编辑时才收。
+    const w = getWin();
+    const PPos = Pos();
+    await resetEdge(w);
+    const orig = await w.outerPosition();
+    const size = await w.outerSize();
+    const realWindow = window.__TAURI__.window;
+    try {
+      await w.setPosition(new PPos(-Math.round(size.width / 2), 260));
+      await sleep(1200);
+      ok($('#app').className.includes('edge-hidden'), 'hidden');
+      window.__cur = { x: 1200, y: 600 };
+      window.__TAURI__.window = Object.assign({}, realWindow, {
+        cursorPosition: async () => window.__cur,
+      });
+      window.__cur = { x: 8, y: 300 };
+      const revealed = await waitFor(async () => (await w.outerPosition()).x > -10, 4000, 100);
+      ok(revealed >= 0, 'revealed');
+      const shown = await w.outerPosition();
+      window.__cur = { x: shown.x + 60, y: shown.y + 60 };
+      $('#app').dispatchEvent(new MouseEvent('mouseleave'));
+      await sleep(1600);
+      const stillOpen = await w.outerPosition();
+      ok(stillOpen.x >= shown.x - 30, 'kept while cursor inside: ' + stillOpen.x);
+      ok(!$('#app').className.includes('edge-hidden'), 'not hidden while cursor inside');
+
+      // 正在输入时即使光标在窗口外也不能收起
+      window.__cur = { x: 1200, y: 600 };
+      click($('#addRow'));
+      await sleep(250);
+      const input = $('.add-input');
+      ok(input, 'add input');
+      input.focus();
+      ok(window.__TEST_EDGE_EDITING(), 'editing detected');
+      $('#app').dispatchEvent(new MouseEvent('mouseleave'));
+      await sleep(1600);
+      const editingOpen = await w.outerPosition();
+      ok(editingOpen.x >= shown.x - 30, 'kept while editing: ' + editingOpen.x);
+
+      // 失焦且光标在窗口外：计时结束后收起
+      input.blur();
+      const concealed = await waitFor(async () => (await w.outerPosition()).x < 0, 5000, 150);
+      ok(concealed >= 0, 'concealed after cursor left and edit ended');
+      return 'cursor/edit guard ok';
+    } finally {
+      window.__cur = { x: 1200, y: 600 };
+      window.__TAURI__.window = realWindow;
+      await w.setPosition(new PPos(200, 200));
+      await sleep(900);
+      await w.setPosition(new PPos(orig.x, orig.y));
+      await sleep(500);
+    }
   });
 
   await t('[REG-30] 点击窄边立即弹出，不等待悬停', async () => {
@@ -1934,6 +2000,90 @@
       window.__TEST_SET_CITY_CUSTOM(false);
       await sleep(300);
     }
+  });
+
+  await t('[REG-118] 字体大小只影响普通/日历模式，极简保持紧凑', async () => {
+    // 需求：普通/日历模式可以放大字号，窗口随内容放大；极简模式固定紧凑字号。
+    const textFont = () => parseFloat(getComputedStyle($('.todo-row .text')).fontSize);
+    const cardW = () => $('.todo-card').getBoundingClientRect().width;
+    await ensureWeather(false);
+    if (document.body.classList.contains('calendar-mode')) await setCalendar(false);
+    await ensureMinimal(false);
+    await sleep(300);
+    ok($('.todo-row .text'), 'todo row present');
+
+    // 标准字号作为基线
+    await openSettingsTab(1); // 界面配置
+    click($('#fontScale button[data-scale="1"]'));
+    await closeSettings();
+    await sleep(450);
+    const baseFont = textFont();
+    const baseW = cardW();
+
+    // 大字号：设置面板开着时就应立即预览，不能等关闭后才生效。
+    await openSettingsTab(1);
+    const openBefore = window.innerWidth;
+    click($('#fontScale button[data-scale="1.12"]'));
+    await sleep(600);
+    ok(
+      textFont() > baseFont * 1.08,
+      'preview font while settings open: ' + textFont() + ' vs ' + baseFont
+    );
+    ok(window.innerWidth > openBefore, 'preview widens window: ' + window.innerWidth + ' vs ' + openBefore);
+    const openPanel = $('#settingsPanel').getBoundingClientRect();
+    const openCard = $('.todo-card').getBoundingClientRect();
+    ok(
+      openPanel.left >= openCard.right - 1,
+      'settings panel still right of card: ' + openPanel.left + ' vs ' + openCard.right
+    );
+    await closeSettings();
+    await sleep(550);
+    const bigFont = textFont();
+    const bigW = cardW();
+    ok(bigFont > baseFont * 1.08, 'normal font grows: ' + bigFont + ' vs ' + baseFont);
+    ok(bigW > baseW + 20, 'card grows: ' + bigW + ' vs ' + baseW);
+    ok(
+      Math.abs(window.innerWidth - (bigW + 24)) <= 1,
+      'window follows card: ' + window.innerWidth + ' vs ' + bigW + '+24'
+    );
+    const saved = await waitFor(async () => {
+      const st = await invoke('load_state');
+      return !!(st && st.settings && st.settings.font_scale === 1.12);
+    }, 4000);
+    ok(saved >= 0, 'font scale persisted');
+
+    // 极简模式不跟随字号设置
+    await ensureMinimal(true);
+    await sleep(500);
+    eq(parseFloat(getComputedStyle($('.todo-row .text')).fontSize), 12.5);
+    eq(Math.round(cardW()), 342);
+
+    // 日历模式跟随字号
+    await ensureMinimal(false);
+    await setCalendar(true);
+    await sleep(650);
+    ok(
+      parseFloat(getComputedStyle($('.cal-title')).fontSize) > 13,
+      'calendar title grows: ' + getComputedStyle($('.cal-title')).fontSize
+    );
+    // 日历格子不随字号放大：左列仍是 300px，窗口宽度保持 300+393+24。
+    eq(getComputedStyle($('#app')).gridTemplateColumns.split(' ')[0], '300px');
+    ok(
+      Math.abs(window.innerWidth - (300 + 393 + 24)) <= 1,
+      'calendar window stays compact: ' + window.innerWidth
+    );
+    ok(
+      parseFloat(getComputedStyle($('.cal-day')).fontSize) > 11,
+      'calendar day font grows: ' + getComputedStyle($('.cal-day')).fontSize
+    );
+
+    // 恢复标准字号与普通模式
+    await openSettingsTab(1);
+    click($('#fontScale button[data-scale="1"]'));
+    await closeSettings();
+    await setCalendar(false);
+    await sleep(350);
+    return 'font scale normal/calendar only';
   });
 
   const passed = results.filter((r) => r.ok && !r.skipped).length;

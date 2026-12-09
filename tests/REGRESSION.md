@@ -140,6 +140,8 @@ powershell -ExecutionPolicy Bypass -File tests\regression.ps1
 | REG-114 | 极简模式按过渡中的旧宽度算窗口，卡片 412px 而窗口 400px，右侧设置按钮被裁；布局测量期间关闭宽度过渡；极简卡片收窄到 342px，操作区只占图标宽度 86px，超长文字省略 | 本次修复 | REG-114（卡片右边界、按钮可见、文字 232px 处截断与操作区间距） |
 | REG-115 | NSIS hooks 不能使用 LogicLib：Tauri 的 installer.nsi 未 include，`${IfNot}` 会让 CI 打包报 `macro "_If" requires 4 parameter(s)`；升级卸载改用 `$UpdateMode` 判断 | 本次修复 | Rust `nsis_hooks_do_not_depend_on_logiclib`；GitHub Actions NSIS 打包 |
 | REG-116 | 重启/打开时自动获取一次定位用于显示天气；用户手动填过的城市要保留不被定位覆盖；启动自动定位只用 IP（不弹 GPS 授权），失败时退回已保存的城市/坐标拉天气 | 本次修改 | 启动时无自定义城市自动定位一次，有自定义城市则不覆盖 |
+| REG-117 | 边缘弹出后，光标仍在主界面或正在输入/编辑待办时不自动收起；窗口滑出造成的伪 mouseleave 不再触发收起，等光标真正离开且结束编辑后才开始计时 | 本次修复 | REG-117 + `unit-core` isTextEntryElement |
+| REG-118 | 普通/日历模式新增字体大小（小/标准/大），字号与卡片、日历列宽、窗口同步放大；极简模式固定紧凑字号不受设置影响 | 本次功能 | REG-118 |
 
 ## 单元 / 纯函数回归（`tests/unit-*.js` + Rust `mod tests`）
 
