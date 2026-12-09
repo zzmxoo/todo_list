@@ -77,6 +77,21 @@
     eq(api.sortTodos(list).map((t) => t.id).join(','), 'b,d,a,e,c');
   });
 
+  test('sortTodos：有结束时间按时间升序，其余按写入时间', () => {
+    const list = [
+      { id: 'a', created: '2026-11-18T09:00:00' },
+      { id: 'b', created: '2026-11-18T08:00:00', due: '2026-11-20T18:00:00' },
+      { id: 'c', created: '2026-11-18T07:00:00' },
+      { id: 'd', created: '2026-11-18T10:00:00', due: '2026-11-19T09:00:00' },
+      { id: 'e', created: '2026-11-18T06:00:00', due: '2026-11-19T09:00:00' },
+    ];
+    // 有截止：e/d 同为 11-19（按 created 排），b 最晚；无截止：c(07:00) 在 a(09:00) 前。
+    eq(api.sortTodos(list).map((t) => t.id).join(','), 'e,d,b,c,a');
+    // 置顶仍然优先于时间排序
+    const pinned = list.map((t) => ({ ...t, pinned: t.id === 'c' }));
+    eq(api.sortTodos(pinned).map((t) => t.id).join(','), 'c,e,d,b,a');
+  });
+
   test('createTodo 去空格、拒绝空内容、默认字段', () => {
     eq(api.createTodo({ text: '   ' }), null);
     eq(api.createTodo({}), null);

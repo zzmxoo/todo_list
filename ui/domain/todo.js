@@ -87,6 +87,10 @@
   }
 
   function sortTodos(list) {
+    const timeOf = (value) => {
+      const ms = Date.parse(String(value || ""));
+      return Number.isFinite(ms) ? ms : null;
+    };
     return list
       .map((todo, index) => ({ todo, index }))
       .sort((a, b) => {
@@ -96,6 +100,19 @@
         const doneA = a.todo.done ? 1 : 0;
         const doneB = b.todo.done ? 1 : 0;
         if (doneA !== doneB) return doneA - doneB;
+        // 有结束时间的按结束时间从早到晚排在前面；
+        // 没有结束时间的按写入时间（created）排序，保持「新加的在下」。
+        const dueA = timeOf(a.todo.due);
+        const dueB = timeOf(b.todo.due);
+        const hasA = dueA !== null;
+        const hasB = dueB !== null;
+        if (hasA !== hasB) return hasA ? -1 : 1;
+        if (hasA && dueA !== dueB) return dueA - dueB;
+        const createdA = timeOf(a.todo.created);
+        const createdB = timeOf(b.todo.created);
+        if (createdA !== null && createdB !== null && createdA !== createdB) {
+          return createdA - createdB;
+        }
         return a.index - b.index;
       })
       .map((item) => item.todo);

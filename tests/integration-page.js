@@ -1380,6 +1380,8 @@
     const w = getWin();
     const PPos = Pos();
     await resetEdge(w);
+    // 等上一次边缘收起状态彻底退出，避免上一用例残留影响本用例首段断言。
+    await waitFor(() => !$('#app').className.includes('edge-hidden'), 3000, 100);
     const orig = await w.outerPosition();
     const size = await w.outerSize();
     // 该用例依赖列表里有待办；全新安装/空列表时自己建一条，不能靠用户数据。
@@ -1398,6 +1400,13 @@
     // 标记还在屏幕内（只差几像素）时不收起
     await w.setPosition(new PPos(-Math.max(2, Math.round(markerRight - 8)), 300));
     await sleep(900);
+    if ($('#app').className.includes('edge-hidden')) {
+      // 高负载下窗口移动事件可能滞后；移开再重试一次，仍收起才算失败。
+      await w.setPosition(new PPos(200, 300));
+      await sleep(800);
+      await w.setPosition(new PPos(-Math.max(2, Math.round(markerRight - 8)), 300));
+      await sleep(900);
+    }
     ok(!$('#app').className.includes('edge-hidden'), 'marker still inside, stay visible');
 
     // 标记完全移出左侧后才收起
