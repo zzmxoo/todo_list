@@ -32,14 +32,23 @@ if (-not $Exe) { $Exe = Join-Path $crateDir 'target\release\desktop-todo.exe' }
 if (-not (Test-Path $Exe)) { throw "exe not found: $Exe (先跑 cargo build --release)" }
 if (-not $OutDir) { $OutDir = Join-Path $crateDir 'target\msix' }
 
-# SDK 工具路径
-$sdkBin = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Directory |
-  Where-Object { $_.Name -match '^10\.' } |
-  Sort-Object { [version]($_.Name -replace '\.0$','') } -Descending |
-  ForEach-Object { Join-Path $_.FullName 'x64' } |
-  Where-Object { Test-Path (Join-Path $_ 'makeappx.exe') } |
-  Select-Object -First 1
-if (-not $sdkBin) { throw 'makeappx.exe not found - 需要安装 Windows SDK' }
+# SDK 工具路径：优先 MSIX_SDK_BIN（如 NuGet 的 Microsoft.Windows.SDK.BuildTools），
+# 否则查找已安装的 Windows SDK。
+$sdkBin = $env:MSIX_SDK_BIN
+if ($sdkBin -and -not (Test-Path (Join-Path $sdkBin 'makeappx.exe'))) {
+  throw "MSIX_SDK_BIN 下找不到 makeappx.exe：$sdkBin"
+}
+if (-not $sdkBin) {
+  $sdkBin = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Directory |
+    Where-Object { $_.Name -match '^10\.' } |
+    Sort-Object { [version]($_.Name -replace '\.0$','') } -Descending |
+    ForEach-Object { Join-Path $_.FullName 'x64' } |
+    Where-Object { Test-Path (Join-Path $_ 'makeappx.exe') } |
+    Select-Object -First 1
+}
+if (-not $sdkBin) {
+  throw 'makeappx.exe not found - 需要安装 Windows SDK，或设置 MSIX_SDK_BIN 指向 makeappx.exe 所在目录'
+}
 $makeappx = Join-Path $sdkBin 'makeappx.exe'
 $signtool = Join-Path $sdkBin 'signtool.exe'
 
