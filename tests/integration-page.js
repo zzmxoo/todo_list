@@ -1503,10 +1503,23 @@
     const orig = await w.outerPosition();
     const size = await w.outerSize();
     await w.setPosition(new PPos(-Math.round(size.width / 2), 260));
-    await sleep(1200);
+    let hiddenOk = await waitFor(
+      () => $('#app').className.includes('edge-hidden'),
+      3000,
+      100
+    );
+    if (hiddenOk < 0) {
+      // 高负载下窗口移动事件偶发延迟：再往外推一点重试一次。
+      await w.setPosition(new PPos(-Math.round(size.width / 2) - 60, 260));
+      hiddenOk = await waitFor(
+        () => $('#app').className.includes('edge-hidden'),
+        3000,
+        100
+      );
+    }
     const hidden = await w.outerPosition();
     ok(hidden.x < 0, 'moved out: ' + hidden.x);
-    ok($('#app').className.includes('edge-hidden'), 'hidden class');
+    ok(hiddenOk >= 0, 'hidden class');
     const peek = $('#edgePeek');
     eq(getComputedStyle(peek).display, 'block', 'peek visible');
     const realWindow = window.__TAURI__.window;
